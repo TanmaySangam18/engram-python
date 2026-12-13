@@ -210,3 +210,105 @@ class Engram:
 
     def __exit__(self, *_: Any) -> None:
         self.close()
+
+
+class AsyncEngram:
+    """
+    Async variant of Engram. Use in async/await contexts::
+
+        async with AsyncEngram(api_key="eng_...") as client:
+            result = await client.memory.scan(user_input)
+            await client.memory.add(user_id="u1", message=msg, response=reply)
+    """
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        base_url: str = _BASE,
+        timeout: float = 30.0,
+    ) -> None:
+        key = api_key or os.environ.get("ENGRAM_API_KEY") or os.environ.get("CROSSAGENT_API_KEY")
+        if not key:
+            raise AuthError(
+                "No API key provided. Pass api_key= or set ENGRAM_API_KEY env var."
+            )
+
+        self._http = httpx.AsyncClient(base_url=base_url, timeout=timeout)
+        self._headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+        self.memory = AsyncMemoryClient(self._http, self._headers)
+        self.security = AsyncSecurityClient(self._http, self._headers)
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> "AsyncEngram":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        await self.close()
+
+
+class AsyncMemoryClient:
+    def __init__(self, http: httpx.AsyncClient, headers: dict[str, str]) -> None:
+        self._http = http
+        self._headers = headers
+
+    async def add(self, *, user_id: str, message: str, response: str, source_agent: str = "python-sdk", target_agent: str | None = None) -> dict[str, Any]:
+        resp = await self._http.post("/memory/store", json={"userId": user_id, "message": message, "response": response, "sourceAgent": source_agent, "targetAgent": target_agent}, headers=self._headers)
+        _raise(resp)
+        return resp.json()
+
+    async def search(self, user_id: str, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+        resp = await self._http.get("/memory/search", params={"userId": user_id, "q": query, "limit": limit}, headers=self._headers)
+        _raise(resp)
+        return resp.json().get("memories", [])
+
+    async def ask(self, user_id: str, question: str) -> str:
+        resp = await self._http.post("/memory/ask", json={"userId": user_id, "question": question}, headers=self._headers)
+        _raise(resp)
+        return resp.json().get("answer", "")
+
+    async def scan(self, text: str) -> dict[str, Any]:
+        resp = await self._http.post("/memory/scan", json={"text": text})
+        _raise(resp)
+        return resp.json()
+
+    async def list(self, user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        resp = await self._http.get("/memory/list", params={"userId": user_id, "limit": limit}, headers=self._headers)
+        _raise(resp)
+        return resp.json().get("memories", [])
+
+    async def profile(self, user_id: str) -> dict[str, Any]:
+        resp = await self._http.get("/memory/profile", params={"userId": user_id}, headers=self._headers)
+        _raise(resp)
+        return resp.json()
+
+
+class AsyncSecurityClient:
+    def __init__(self, http: httpx.AsyncClient, headers: dict[str, str]) -> None:
+        self._http = http
+        self._headers = headers
+
+    async def manyshot(self) -> dict[str, Any]:
+        resp = await self._http.get("/security/manyshot", headers=self._headers)
+        _raise(resp)
+        return resp.json()
+
+    async def integrity(self, *, agent_id: str | None = None) -> dict[str, Any]:
+        params = {"agent_id": agent_id} if agent_id else {}
+        resp = await self._http.get("/security/integrity", params=params, headers=self._headers)
+        _raise(resp)
+        return resp.json()
+
+    async def forensics(self, *, agent_id: str | None = None) -> dict[str, Any]:
+        params = {"agent_id": agent_id} if agent_id else {}
+        resp = await self._http.get("/security/forensics", params=params, headers=self._headers)
+        _raise(resp)
+        return resp.json()
+
+    async def scan_tools(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        resp = await self._http.post("/security/scan-tools", json={"tools": tools}, headers=self._headers)
+        _raise(resp)
+        return resp.json()
